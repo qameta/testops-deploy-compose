@@ -96,6 +96,8 @@ services:
       ALLURE_TASKEXECUTOR_MAXPOOLSIZE: ${DEMO_INSTANCE_TASKEXECUTOR_MAXPOOLSIZE}
       ALLURE_TASKEXECUTOR_QUEUECAPACITY: ${DEMO_INSTANCE_TASKEXECUTOR_QUEUECAPACITY}
 
+      ALLURE_MIGRATIONS_MODE: APPLY
+
       ALLURE_REDIS_SESSIONTTL: ${DEMO_INSTANCE_INACTIVE_USER_SESSION_EXPIRATION}
 
       MANAGEMENT_PROMETHEUS_METRICS_EXPORT_ENABLED: 'true'
@@ -134,18 +136,22 @@ services:
       POSTGRES_USER: ${DEMO_INSTANCE_TESTOPS_DB_USERNAME}
       POSTGRES_PASSWORD: ${DEMO_INSTANCE_TESTOPS_DB_PASS}
 
-  redis:
-    restart: always
-    image: bitnamilegacy/redis:6.2
-    container_name: redis
+  valkey:
+    restart: unless-stopped
+    image: valkey/valkey:9.2.2
+    container_name: valkey
     networks:
       - testops-net
     environment:
       TZ: ${TZ}
-      REDIS_PASSWORD: ${DEMO_INSTANCE_REDIS_PASS}
-      REDIS_PORT_NUMBER: ${DEMO_INSTANCE_REDIS_PORT}
+      VALKEY_PASSWORD: ${DEMO_INSTANCE_REDIS_PASS}
+      VALKEY_PORT_NUMBER: ${DEMO_INSTANCE_REDIS_PORT}
+    command: >
+      sh -c 'exec valkey-server
+      --port "$$VALKEY_PORT_NUMBER"
+      --requirepass "$$VALKEY_PASSWORD"'
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      test: [ "CMD-SHELL", "valkey-cli -p \"$$VALKEY_PORT_NUMBER\" -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG" ]
       interval: 1s
       timeout: 3s
       retries: 30
@@ -162,34 +168,66 @@ services:
       RABBITMQ_DEFAULT_USER: ${DEMO_INSTANCE_RABBIT_USER}
       RABBITMQ_DEFAULT_PASS: ${DEMO_INSTANCE_RABBIT_PASS}
 
-  minio-local:
-    restart: always
-    image: bitnamilegacy/minio:2022
-    container_name: minio-local
+  # SeaweedFS all-in-one: master + volume + filer + S3 gateway in a single container.
+  # On start, the S3 credentials from .env are written to the S3 identities file,
+  # then the image's own entrypoint is called (it fixes /data ownership and drops root).
+  seaweedfs:
+    restart: unless-stopped
+    image: chrislusf/seaweedfs:4.55
+    container_name: seaweedfs
     networks:
       - testops-net
     volumes:
-      - minio-volume:/data
+      - seaweedfs-volume:/data
     environment:
-      MINIO_ROOT_USER: ${DEMO_INSTANCE_S3_ACCESS_KEY}
-      MINIO_ROOT_PASSWORD: ${DEMO_INSTANCE_S3_SECRET_KEY}
-      MINIO_PROMETHEUS_AUTH_TYPE: 'public'
+      TZ: ${TZ}
+      S3_ACCESS_KEY: ${SEAWEEDFS_S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${SEAWEEDFS_S3_SECRET_KEY}
+      S3_PORT: ${SEAWEEDFS_S3_PORT}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        cat > /etc/seaweedfs/s3.json <<EOF
+        {"identities":[{"name":"testops","credentials":[{"accessKey":"$${S3_ACCESS_KEY}","secretKey":"$${S3_SECRET_KEY}"}],"actions":["Admin","Read","Write","List","Tagging"]}]}
+        EOF
+        chown seaweed:seaweed /etc/seaweedfs/s3.json
+        chmod 600 /etc/seaweedfs/s3.json
+        exec /entrypoint.sh server -s3 -s3.port=$${S3_PORT} -s3.config=/etc/seaweedfs/s3.json
     ports:
-      - "9000:9000"
+      - "${SEAWEEDFS_S3_PORT}:${SEAWEEDFS_S3_PORT}"
 
-  minio-local-provisioning:
+  # Waits for the S3 gateway, then creates the bucket if it does not exist yet.
+  # Uses the same credentials as TestOps, so a successful run also proves they work.
+  seaweedfs-provisioning:
     restart: "no"
-    image: bitnamilegacy/minio-client:2022.10.12
-    container_name: minio-provisioning
+    image: amazon/aws-cli:2.40.4
+    container_name: seaweedfs-provisioning
     depends_on:
-      - minio-local
+      - seaweedfs
     networks:
       - testops-net
-    entrypoint: "/bin/sh -c"
-    command: >
-      "mc config host add ${DEMO_INSTANCE_S3_PROVIDER} ${DEMO_INSTANCE_S3_URL} ${DEMO_INSTANCE_S3_ACCESS_KEY} ${DEMO_INSTANCE_S3_SECRET_KEY} --api S3v4 &&
-      mc mb ${DEMO_INSTANCE_S3_PROVIDER}/${DEMO_INSTANCE_S3_BUCKET} --ignore-existing --region ${DEMO_INSTANCE_S3_REGION} &&
-      mc admin info ${DEMO_INSTANCE_S3_PROVIDER}"
+    environment:
+      AWS_ACCESS_KEY_ID: ${SEAWEEDFS_S3_ACCESS_KEY}
+      AWS_SECRET_ACCESS_KEY: ${SEAWEEDFS_S3_SECRET_KEY}
+      AWS_DEFAULT_REGION: ${SEAWEEDFS_S3_REGION}
+      AWS_EC2_METADATA_DISABLED: "true"
+      S3_ENDPOINT: http://seaweedfs:${SEAWEEDFS_S3_PORT}
+      S3_BUCKET: ${SEAWEEDFS_S3_BUCKET}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for i in $$(seq 1 60); do
+          aws --endpoint-url "$$S3_ENDPOINT" s3api list-buckets > /dev/null 2>&1 && break
+          echo "Waiting for SeaweedFS S3 at $$S3_ENDPOINT ($$i/60)..."
+          sleep 2
+        done
+        if aws --endpoint-url "$$S3_ENDPOINT" s3api head-bucket --bucket "$$S3_BUCKET" > /dev/null 2>&1; then
+          echo "Bucket $$S3_BUCKET already exists"
+        else
+          aws --endpoint-url "$$S3_ENDPOINT" s3api create-bucket --bucket "$$S3_BUCKET" || exit 1
+          echo "Bucket $$S3_BUCKET created"
+        fi
+        aws --endpoint-url "$$S3_ENDPOINT" s3 ls || exit 1
 
 networks:
   testops-net:
@@ -200,5 +238,5 @@ networks:
 
 volumes:
   rabbitmq-volume:
-  minio-volume:
+  seaweedfs-volume:
   testops-db-volume:

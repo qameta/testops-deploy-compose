@@ -89,10 +89,10 @@ DEMO_INSTANCE_CRYPTO_PASSWORD=aHR0cHM6Ly9oZWxwLnFhbWV0YS5pbw==
 ## TLS_DB_ENDPOINTS=db.example.com:5432
 
 ########################################################################################
-# Defines configuration for Redis
+# Defines configuration for Valkey (Redis-compatible, hence the REDIS names of the parameters)
 # Alterations of these parameters make sense only for the production deployment.
 ########################################################################################
-DEMO_INSTANCE_REDIS_HOST=redis
+DEMO_INSTANCE_REDIS_HOST=valkey
 DEMO_INSTANCE_REDIS_PORT=6379
 DEMO_INSTANCE_REDIS_PASS=Y5ZBqrcb68WKA9ZZ
 DEMO_INSTANCE_REDIS_DB=0
@@ -150,15 +150,29 @@ DEMO_INSTANCE_RABBIT_STORE_COMPLETE_PREFETCH_COUNT=10
 RABBIT_ERLANG_COOKIE=fTwP5LxRVjZ9XJkyWmJSKR5hPDWMjkQx
 
 ########################################################################################
-# Minio is used as S3 solution for DEMO configuration
+# SeaweedFS is used as S3 solution for DEMO configuration
 # In DEMO configuration there is no need for the alteration of this section
 ########################################################################################
-DEMO_INSTANCE_S3_PROVIDER=s3
-DEMO_INSTANCE_S3_URL=http://minio-local:9000
-DEMO_INSTANCE_S3_BUCKET=testops
-DEMO_INSTANCE_S3_REGION=testops-0
-DEMO_INSTANCE_S3_ACCESS_KEY=WBuetMuTAMAB4M78NG3gQ4dCFJr3SSmU
-DEMO_INSTANCE_S3_SECRET_KEY=m9F4qupW4ucKBDQBWr4rwQLSAeC6FE2L
+# Port of the S3 gateway (inside the container and published on the host)
+SEAWEEDFS_S3_PORT=8333
+
+# Bucket created by the provisioning job on start
+SEAWEEDFS_S3_BUCKET=testops
+
+# SeaweedFS does not validate the region; it is used by the provisioning job (aws cli)
+SEAWEEDFS_S3_REGION=testops-0
+
+# Credentials written to the SeaweedFS S3 identities file on container start
+# Keys must not contain double quotes or backslashes (they are inserted into JSON)
+SEAWEEDFS_S3_ACCESS_KEY=WBuetMuTAMAB4M78NG3gQ4dCFJr3SSmU
+SEAWEEDFS_S3_SECRET_KEY=m9F4qupW4ucKBDQBWr4rwQLSAeC6FE2L
+
+# S3 connection settings of TestOps, taken from the SeaweedFS parameters above
+DEMO_INSTANCE_S3_URL=http://seaweedfs:${SEAWEEDFS_S3_PORT}
+DEMO_INSTANCE_S3_BUCKET=${SEAWEEDFS_S3_BUCKET}
+DEMO_INSTANCE_S3_REGION=${SEAWEEDFS_S3_REGION}
+DEMO_INSTANCE_S3_ACCESS_KEY=${SEAWEEDFS_S3_ACCESS_KEY}
+DEMO_INSTANCE_S3_SECRET_KEY=${SEAWEEDFS_S3_SECRET_KEY}
 DEMO_INSTANCE_S3_PATHSTYLE=true
 ########################################################################################
 # parameters for the fine tuning of working with the storage
