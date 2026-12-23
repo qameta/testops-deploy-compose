@@ -181,18 +181,22 @@ services:
         max-size: "10mb"
 
 
-  redis:
-    restart: always
-    image: bitnamilegacy/redis:6.2
-    container_name: redis
+  valkey:
+    restart: unless-stopped
+    image: valkey/valkey:9.2.2
+    container_name: valkey
     networks:
       - testops-net
     environment:
       TZ: ${TZ}
-      REDIS_PASSWORD: ${REDIS_PASS}
-      REDIS_PORT_NUMBER: ${REDIS_PORT}
+      VALKEY_PASSWORD: ${REDIS_PASS}
+      VALKEY_PORT_NUMBER: ${REDIS_PORT}
+    command: >
+      sh -c 'exec valkey-server
+      --port "$$VALKEY_PORT_NUMBER"
+      --requirepass "$$VALKEY_PASSWORD"'
     healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
+      test: [ "CMD-SHELL", "valkey-cli -p \"$$VALKEY_PORT_NUMBER\" -a \"$$VALKEY_PASSWORD\" --no-auth-warning ping | grep -q PONG" ]
       interval: 1s
       timeout: 3s
       retries: 30
