@@ -124,7 +124,7 @@ services:
 
   testops-db:
     restart: always
-    image: postgres:15
+    image: postgres:18
     container_name: testops-db
     networks:
       - testops-net
