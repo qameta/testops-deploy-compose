@@ -5,7 +5,7 @@
 
 # Update this to install different release – check the release notes
 
-RELEASE_TO_DEPLOY=26.3.1.2
+RELEASE_TO_DEPLOY=26.4.1.4
 
 ########################################################################################
 # Registry Settings
