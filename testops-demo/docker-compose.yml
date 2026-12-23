@@ -129,7 +129,7 @@ services:
     networks:
       - testops-net
     volumes:
-      - testops-db-volume:/var/lib/postgresql/data
+      - testops-db-volume:/var/lib/postgresql
     environment:
       TZ: ${TZ}
       POSTGRES_DB: ${DEMO_INSTANCE_TESTOPS_DB_NAME}
